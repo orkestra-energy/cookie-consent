@@ -7,6 +7,10 @@
  *
  * Consent Mode defaults are set inline in the Webflow head, BEFORE the GTM
  * container. This file only pushes updates.
+ *
+ * A page that sets window.orkConsentRegion = 'anz' before loading this file
+ * gets analytics accepted automatically, with no banner, for visitors who
+ * haven't chosen yet. Australia and New Zealand don't require consent for it.
  */
 
 import * as CookieConsent from 'https://cdn.jsdelivr.net/gh/orestbida/cookieconsent@3.1.0/dist/cookieconsent.esm.js';
@@ -65,12 +69,38 @@ function clearAnalyticsStorage() {
 }
 
 /* ------------------------------------------------------------------------ */
+/* Automatic analytics consent                                               */
+/* ------------------------------------------------------------------------ */
+
+const ANALYTICS_COOKIES = [
+  { name: /^_ga/ },                         // GA4
+  { name: /^ajs_/ },                        // Segment
+  { name: /^analytics_session_id/ },        // Segment
+  { name: /^AMP_/ },                        // Amplitude
+  { name: /^__hs/ },                        // HubSpot
+  { name: 'hubspotutk' },                   // HubSpot
+];
+
+const autoAcceptsAnalytics = window.orkConsentRegion === 'anz';
+
+// Outside Australia and New Zealand, an automatic choice is no consent: drop it,
+// and what it allowed, before `run()` reads it and grants analytics again.
+if (!autoAcceptsAnalytics && CookieConsent.getCookie('data')?.auto === true) {
+  const names = ['cc_cookie', ...ANALYTICS_COOKIES.map((cookie) => cookie.name)];
+  // The library writes its cookie with Domain set to the host, so a host-only delete misses it.
+  CookieConsent.eraseCookies(names, '/', location.hostname);
+  clearAnalyticsStorage();
+}
+
+/* ------------------------------------------------------------------------ */
 /* Configuration                                                             */
 /* ------------------------------------------------------------------------ */
 
-CookieConsent.run({
+await CookieConsent.run({
   // Bump this when categories or vendors change — it re-prompts everyone.
   revision: 1,
+
+  autoShow: !autoAcceptsAnalytics,
 
   guiOptions: {
     consentModal: {
@@ -90,6 +120,8 @@ CookieConsent.run({
 
   onChange: ({ changedCategories }) => {
     syncConsent();
+    // A choice the visitor makes replaces the automatic one.
+    CookieConsent.setCookieData({ value: null, mode: 'overwrite' });
 
     const withdrewAnalytics =
       changedCategories.includes('analytics') &&
@@ -109,16 +141,7 @@ CookieConsent.run({
     functionality: {},
 
     analytics: {
-      autoClear: {
-        cookies: [
-          { name: /^_ga/ },                         // GA4
-          { name: /^ajs_/ },                        // Segment
-          { name: /^analytics_session_id/ },        // Segment
-          { name: /^AMP_/ },                        // Amplitude
-          { name: /^__hs/ },                        // HubSpot
-          { name: 'hubspotutk' },                   // HubSpot
-        ],
-      },
+      autoClear: { cookies: ANALYTICS_COOKIES },
     },
 
     advertisement: {
@@ -349,6 +372,11 @@ CookieConsent.run({
     },
   },
 });
+
+if (autoAcceptsAnalytics && !CookieConsent.validConsent()) {
+  CookieConsent.acceptCategory(['analytics']);
+  CookieConsent.setCookieData({ value: { auto: true } });
+}
 
 // Footer link: <a data-cc="show-preferences">Cookie preferences</a>
 document.addEventListener('click', (e) => {
